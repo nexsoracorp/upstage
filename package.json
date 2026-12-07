@@ -1,51 +1,46 @@
 {
-  "name": "startup-platform",
-  "version": "0.1.0",
+  "name": "nexora-growth-operator",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
     "launch:preflight": "node scripts/launch-preflight.mjs",
     "dev": "next dev --webpack",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "eslint src scripts next.config.ts vitest.config.mts",
     "typecheck": "tsc --noEmit",
     "test": "vitest --configLoader native",
-    "test:run": "vitest run --configLoader native",
+    "test:run": "vitest run --configLoader native && node --test scripts/*.test.mjs",
     "audit:high": "npm audit --audit-level=high",
     "check": "npm run lint && npm run typecheck && npm run test:run && npm run build && npm run audit:high",
-    "media:worker": "node scripts/image-worker.mjs",
     "ops:backup": "node scripts/backup-local.mjs",
     "ops:verify-backup": "node scripts/verify-backup.mjs",
     "supabase:migrate": "node scripts/supabase-migrate.mjs",
     "supabase:storage": "node scripts/supabase-storage-setup.mjs",
-    "supabase:import-sqlite": "node scripts/supabase-import-sqlite.mjs"
+    "supabase:import-sqlite": "node scripts/supabase-import-sqlite.mjs",
+    "pilot:evidence": "node scripts/pilot-evidence.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "ops:cleanup-media": "node scripts/drain-deletions.mjs",
+    "ops:legacy-inventory": "node scripts/legacy-inventory.mjs"
   },
   "engines": {
     "node": ">=24.14.0"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.119.0",
-    "framer-motion": "^12.38.0",
-    "lucide-react": "^1.14.0",
     "next": "^16.4.6",
-    "next-themes": "^0.4.6",
     "pg": "^8.23.1",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "recharts": "^3.8.1",
     "sharp": "0.35.5",
-    "stripe": "^23.1.0",
-    "zustand": "^5.0.12"
+    "stripe": "^23.1.0"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4",
     "@types/node": "^24",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "^16.4.6",
-    "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^5.0.2"
   }

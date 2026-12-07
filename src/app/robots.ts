@@ -2,12 +2,6 @@ import type { MetadataRoute } from 'next'
 import { getConfiguredSiteUrl } from '@/lib/site-url'
 
 const privateRoutes = [
-  '/action',
-  '/dashboard',
-  '/diagnosis',
-  '/goals',
-  '/history',
-  '/metrics',
   '/onboarding',
   '/workspace',
   '/login',

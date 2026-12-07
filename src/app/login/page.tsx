@@ -1,5 +1,8 @@
-import type { Metadata } from 'next'
-import { AuthForm } from '@/components/workspace/AuthForm'
-
-export const metadata: Metadata = { title: 'Log in | NEXORA', description: 'Log in to your NEXORA business workspace.' }
-export default function LoginPage() { return <AuthForm mode="login" /> }
+import { Auth } from '@/components/growth/Auth'
+export const metadata = {
+  title: 'Log in',
+  robots: { index: false, follow: false },
+}
+export default function Page() {
+  return <Auth mode="login" />
+}

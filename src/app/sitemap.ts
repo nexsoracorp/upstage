@@ -1,19 +1,7 @@
 import type { MetadataRoute } from 'next'
 import { getConfiguredSiteUrl } from '@/lib/site-url'
 
-const routes = [
-  '',
-  '/guide',
-  '/start',
-  '/demo',
-  '/explore',
-  '/pricing',
-  '/product',
-  '/solutions',
-  '/resources',
-  '/terms',
-  '/privacy',
-]
+const routes = ['', '/sample', '/pricing', '/terms', '/privacy']
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const siteUrl = getConfiguredSiteUrl()

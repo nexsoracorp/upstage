@@ -1,3 +1,8 @@
-import { AccountRecovery } from '@/components/workspace/AccountRecovery'
-export const metadata = { title: 'Choose a new password', robots: { index: false, follow: false } }
-export default function Page(){return <AccountRecovery purpose="reset"/>}
+import { Recovery } from '@/components/growth/Auth'
+export const metadata = {
+  title: 'Choose a password',
+  robots: { index: false, follow: false },
+}
+export default function Page() {
+  return <Recovery purpose="reset" />
+}

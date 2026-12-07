@@ -45,3 +45,10 @@ dev-server*.log
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local-only logs, pilot evidence and database copies
+/private/
+*.sqlite
+*.sqlite-*
+*.db-wal
+*.db-shm

@@ -1,139 +1,538 @@
 import Stripe from 'stripe'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createHash } from 'node:crypto'
-import { database, closeDatabases, saveRecord, workspace } from './database'
-import { billingSummary, createCheckout, handleBillingWebhook, paidCheckoutAvailable, requireGenerationAllowance, syncBilling } from './billing'
-import { authenticate, sessionCookie } from './auth'
-import { completeAccountToken, requestAccountEmail } from './account-email'
-import { assess, generate, updateProfile } from './operations'
-import { createProfileDefaults } from '@/lib/business/validation'
-import * as creativeOffer from '@/lib/marketing/creative-plans'
-// Exercise the retained text billing contract below; preview closure has its own regression case.
-beforeEach(()=>{vi.spyOn(creativeOffer,'creativeOfferIsPreview').mockReturnValue(false)})
-beforeEach(()=>{closeDatabases();vi.stubEnv('NEXORA_DB_PATH',':memory:');vi.stubEnv('STRIPE_SECRET_KEY','sk_test_fixture');vi.stubEnv('STRIPE_WEBHOOK_SECRET','whsec_fixture');vi.stubEnv('STRIPE_PRICE_FOCUS','price_focus');vi.stubEnv('STRIPE_PRICE_GROWTH','price_growth');vi.stubEnv('NEXORA_PAID_LAUNCH_ENABLED','false')})
-afterEach(()=>{closeDatabases();vi.unstubAllEnvs();vi.unstubAllGlobals();vi.restoreAllMocks()})
-async function owner(email='billing@example.com'){return authenticate({email,password:'fixture-password-12345'},true)}
-function openConfiguration(){for(const [key,value] of Object.entries({NEXORA_PAID_LAUNCH_ENABLED:'true',NEXORA_LEGAL_APPROVED:'true',NEXORA_LIVE_TESTS_APPROVED:'true',OPENAI_API_KEY:'fixture-openai',OPENAI_MODEL:'fixture-model',STRIPE_PORTAL_CONFIGURATION:'bpc_fixture',NEXORA_LEGAL_NAME:'Fixture operator',NEXORA_LEGAL_ADDRESS:'Fixture address',NEXT_PUBLIC_SUPPORT_EMAIL:'support@example.com',APP_ORIGIN:'https://example.com',RESEND_API_KEY:'fixture-email',NEXORA_EMAIL_FROM:'account@example.com'}))vi.stubEnv(key,value)}
-function ready(ownerId:string){saveRecord(ownerId,'email_verified','current',{verifiedAt:new Date().toISOString()});updateProfile(ownerId,{...createProfileDefaults('UTC'),name:'Fixture business',offering:'Design consultation',customerType:'Independent businesses',salesChannels:['Website'],goal:'awareness'});assess(ownerId,{evidenceIds:[]})}
-function paid(id:string,extra:Record<string,unknown>={}){saveRecord(id,'billing','current',{id:'sub_fixture',plan:'focus',status:'active',paid:true,periodStart:new Date(Date.now()-86_400_000).toISOString(),periodEnd:new Date(Date.now()+29*86_400_000).toISOString(),cancelAtPeriodEnd:false,...extra})}
-function job(id:string,status='succeeded',createdAt=new Date().toISOString()){return {id,status,createdAt}}
-function subscription(extra:Record<string,unknown>={}){return {id:'sub_fixture',created:100,status:'active',cancel_at_period_end:false,latest_invoice:{id:'in_paid',status:'paid'},items:{data:[{quantity:1,current_period_start:Math.floor(Date.now()/1000)-100,current_period_end:Math.floor(Date.now()/1000)+3600,price:{id:'price_focus',currency:'usd',unit_amount:14900,tax_behavior:'exclusive',recurring:{interval:'month',interval_count:1}}}]},...extra}}
-describe('paid entitlements and Stripe event trust',()=>{
-  it('closes new checkout for the creative preview even with all launch configuration enabled',async()=>{
-    openConfiguration();vi.stubEnv('NODE_ENV','production');vi.stubEnv('STRIPE_SECRET_KEY','sk_live_fixture')
-    vi.mocked(creativeOffer.creativeOfferIsPreview).mockReturnValue(true)
-    const user=await owner();ready(user.id)
-    const fetchMock=vi.fn();vi.stubGlobal('fetch',fetchMock)
+import { closeDatabases, database, getRecord, saveRecord } from './database'
+import {
+  billingSummary,
+  canDeleteBillingAccount,
+  createCheckout,
+  createPortal,
+  growthEntitlement,
+  handleBillingWebhook,
+  paidCheckoutAvailable,
+  syncBilling,
+} from './billing'
+import type { SessionUser } from './account-types'
+
+const user: SessionUser = {
+  id: 'owner',
+  email: 'owner@example.com',
+  locale: 'en-US',
+}
+const start = Math.floor(Date.now() / 1000) - 60,
+  end = start + 30 * 86400
+const metadata = {
+  nexora_owner: user.id,
+  nexora_catalog: 'growth-operator-v1',
+  nexora_intent: 'intent',
+}
+function fixture() {
+  const price = {
+    id: 'price_operator',
+    active: true,
+    livemode: true,
+    type: 'recurring',
+    billing_scheme: 'per_unit',
+    currency: 'usd',
+    unit_amount: 7900,
+    tax_behavior: 'exclusive',
+    recurring: { interval: 'month', interval_count: 1, usage_type: 'licensed' },
+  }
+  const sub = {
+    id: 'sub_growth',
+    status: 'active',
+    livemode: true,
+    customer: 'cus_owner',
+    metadata,
+    discounts: [],
+    schedule: null,
+    trial_end: null,
+    collection_method: 'charge_automatically',
+    latest_invoice: 'in_paid',
+    cancel_at_period_end: false,
+    items: {
+      has_more: false,
+      data: [
+        {
+          id: 'si_growth',
+          quantity: 1,
+          price,
+          current_period_start: start,
+          current_period_end: end,
+        },
+      ],
+    },
+  }
+  const session = {
+    id: 'cs_paid',
+    url: 'https://checkout.stripe.com/c/pay/fake',
+    mode: 'subscription',
+    status: 'complete',
+    payment_status: 'paid',
+    livemode: true,
+    client_reference_id: user.id,
+    customer: 'cus_owner',
+    subscription: sub.id,
+    metadata,
+    consent: { terms_of_service: 'accepted' },
+  }
+  const invoice = {
+    id: 'in_paid',
+    livemode: true,
+    status: 'paid',
+    currency: 'usd',
+    amount_paid: 7900,
+    amount_due: 7900,
+    amount_remaining: 0,
+    discounts: [],
+    pre_payment_credit_notes_amount: 0,
+    post_payment_credit_notes_amount: 0,
+    customer: 'cus_owner',
+    billing_reason: 'subscription_create',
+    parent: { subscription_details: { subscription: sub.id } },
+    lines: {
+      has_more: false,
+      data: [
+        {
+          amount: 7900,
+          quantity: 1,
+          pricing: { price_details: { price: price.id } },
+          parent: {
+            subscription_item_details: {
+              subscription_item: 'si_growth',
+              proration: false,
+            },
+          },
+          period: { start, end },
+        },
+      ],
+    },
+  }
+  const payment = {
+    id: 'ip_paid',
+    invoice: invoice.id,
+    amount_paid: 7900,
+    currency: 'usd',
+    livemode: true,
+    status: 'paid',
+    payment: { type: 'payment_intent', payment_intent: 'pi_paid' },
+  }
+  const intent = {
+    id: 'pi_paid',
+    status: 'succeeded',
+    livemode: true,
+    customer: 'cus_owner',
+    currency: 'usd',
+    amount_received: 7900,
+    latest_charge: 'ch_paid',
+  }
+  const charge = {
+    id: 'ch_paid',
+    livemode: true,
+    customer: 'cus_owner',
+    payment_intent: intent.id,
+    paid: true,
+    captured: true,
+    status: 'succeeded',
+    currency: 'usd',
+    amount: 7900,
+    amount_refunded: 0,
+    refunded: false,
+    disputed: false,
+  }
+  const api = {
+    prices: { retrieve: vi.fn(async () => price) },
+    customers: { create: vi.fn(async () => ({ id: 'cus_owner' })) },
+    subscriptions: {
+      list: vi.fn(async () => ({ has_more: false, data: [sub] })),
+      retrieve: vi.fn(async () => sub),
+      update: vi.fn(),
+      cancel: vi.fn(),
+    },
+    checkout: {
+      sessions: {
+        create: vi.fn(async () => session),
+        retrieve: vi.fn(async () => session),
+      },
+    },
+    invoices: { retrieve: vi.fn(async () => invoice) },
+    invoicePayments: {
+      list: vi.fn(async () => ({ has_more: false, data: [payment] })),
+    },
+    paymentIntents: { retrieve: vi.fn(async () => intent) },
+    charges: { retrieve: vi.fn(async () => charge) },
+    billingPortal: {
+      sessions: {
+        create: vi.fn(async () => ({ url: 'https://billing.stripe.com/fake' })),
+      },
+    },
+    webhooks: new Stripe('sk_test_not_used').webhooks,
+  }
+  return {
+    price,
+    sub,
+    session,
+    invoice,
+    payment,
+    intent,
+    charge,
+    api,
+    stripe: api as unknown as Stripe,
+  }
+}
+let f: ReturnType<typeof fixture>
+function link() {
+  database()
+    .prepare('INSERT INTO billing_customers(owner_id,customer_id) VALUES(?,?)')
+    .run(user.id, 'cus_owner')
+  saveRecord(user.id, 'growth_checkout', 'intent', {
+    sessionId: 'cs_paid',
+    owner: user.id,
+    verified: true,
+    catalog: 'growth-operator-v1',
+  })
+}
+beforeEach(() => {
+  closeDatabases()
+  vi.stubEnv('NEXORA_DB_PATH', ':memory:')
+  for (const [key, value] of Object.entries({
+    STRIPE_SECRET_KEY: 'sk_live_fixture',
+    STRIPE_WEBHOOK_SECRET: 'whsec_fixture',
+    STRIPE_PRICE_GROWTH_OPERATOR: 'price_operator',
+    STRIPE_PORTAL_CONFIGURATION: 'bpc_fixture',
+    GROWTH_CHECKOUT_ENABLED: 'true',
+    GROWTH_LEGAL_APPROVED: 'true',
+    GROWTH_LIVE_TESTS_APPROVED: 'true',
+    GROWTH_OPERATIONS_APPROVED: 'true',
+    GROWTH_LIVE_PROOF_REFERENCE: 'fixture-evidence-not-real',
+    NEXORA_LEGAL_NAME: 'Fixture',
+    NEXORA_LEGAL_ADDRESS: 'Fixture address',
+    NEXT_PUBLIC_SUPPORT_EMAIL: 'support@example.com',
+    RESEND_API_KEY: 'fake',
+    NEXORA_EMAIL_FROM: 'account@example.com',
+    APP_ORIGIN: 'https://example.com',
+    AI_PROVIDER: 'openai',
+    AI_API_KEY: 'fake',
+    AI_MODEL: 'fake',
+    GROWTH_INPUT_KRW_PER_MILLION_TOKENS: '1',
+    GROWTH_OUTPUT_KRW_PER_MILLION_TOKENS: '1',
+    GROWTH_MAX_CALL_KRW: '1',
+    GROWTH_PERIOD_BUDGET_KRW: '1',
+  }))
+    vi.stubEnv(key, value)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => {
+      throw new Error('Network forbidden')
+    }),
+  )
+  database()
+    .prepare('INSERT INTO users VALUES(?,?,?,?,?)')
+    .run(user.id, user.email, 'unused', user.locale, new Date().toISOString())
+  saveRecord(user.id, 'email_verified', 'current', {
+    verifiedAt: new Date().toISOString(),
+  })
+  f = fixture()
+})
+afterEach(() => {
+  closeDatabases()
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+describe('isolated checkout boundary', () => {
+  it.each([
+    'GROWTH_CHECKOUT_ENABLED',
+    'GROWTH_LEGAL_APPROVED',
+    'GROWTH_LIVE_TESTS_APPROVED',
+    'GROWTH_OPERATIONS_APPROVED',
+    'GROWTH_LIVE_PROOF_REFERENCE',
+    'STRIPE_PRICE_GROWTH_OPERATOR',
+    'STRIPE_WEBHOOK_SECRET',
+    'AI_API_KEY',
+    'AI_MODEL',
+    'GROWTH_PERIOD_BUDGET_KRW',
+  ])('fails closed without %s before any provider call', async (key) => {
+    vi.stubEnv(key, '')
     expect(paidCheckoutAvailable()).toBe(false)
-    await expect(createCheckout(user,{plan:'focus'})).rejects.toMatchObject({code:'BILLING_UNAVAILABLE'})
-    expect(fetchMock).not.toHaveBeenCalled()
+    await expect(createCheckout(user, {}, f.stripe)).rejects.toMatchObject({
+      code: 'BILLING_UNAVAILABLE',
+    })
+    expect(f.api.prices.retrieve).not.toHaveBeenCalled()
   })
-  it('refreshes an unconnected free account without requiring a Stripe key',async()=>{
-    const user=await owner();vi.stubEnv('STRIPE_SECRET_KEY','')
-    await expect(syncBilling(user.id)).resolves.toBeUndefined();expect(billingSummary(user.id).plan).toBe('free')
-  })
-  it('denies free generation before any provider call or job reservation',async()=>{
-    const user=await owner();updateProfile(user.id,{...createProfileDefaults('UTC'),name:'Fixture',offering:'Design consultation',customerType:'Local businesses',salesChannels:['Website'],goal:'awareness'})
-    const assessment=assess(user.id,{evidenceIds:[]}).assessments[0], action=assessment.recommendedActions.find(item=>item.kind==='marketing_assets')!
-    const fetchMock=vi.fn();vi.stubGlobal('fetch',fetchMock)
-    await expect(generate(user.id,{assessmentId:assessment.id,actionId:action.id,idempotencyKey:'free-request-key',counts:{hooks:1,adCopy:0,scripts:0,ctas:0}})).rejects.toMatchObject({code:'SUBSCRIPTION_REQUIRED'})
-    expect(fetchMock).not.toHaveBeenCalled();expect(workspace(user.id).jobs).toHaveLength(0)
-  })
-  it('counts reserved and successful packages, excludes failures and old periods, and isolates owners',async()=>{
-    const user=await owner(),other=await owner('other@example.com');paid(user.id)
-    for(let i=0;i<15;i++)saveRecord(user.id,'job',String(i),job(String(i)))
-    saveRecord(user.id,'job','failed',job('failed','failed'));saveRecord(user.id,'job','old',job('old','succeeded','2020-01-01T00:00:00Z'))
-    expect(billingSummary(user.id).packagesUsed).toBe(15);expect(billingSummary(other.id).packagesUsed).toBe(0)
-    expect(()=>requireGenerationAllowance(user.id,7)).toThrow('6 text assets')
-    saveRecord(user.id,'job','running',job('running','running'));expect(()=>requireGenerationAllowance(user.id,3)).toThrow('No overage')
-  })
-  it('removes generation access on expiry, unpaid invoice, or failed payment but retains saved records',async()=>{
-    const user=await owner();paid(user.id,{cancelAtPeriodEnd:true});expect(billingSummary(user.id).plan).toBe('focus')
-    for(const extra of [{periodEnd:'2020-01-01T00:00:00Z'},{paid:false},{status:'past_due'},{status:'canceled'}]){paid(user.id,extra);expect(billingSummary(user.id).plan).toBe('free')}
-    expect(database().prepare('SELECT count(*) AS n FROM records WHERE owner_id=?').get(user.id)).toMatchObject({n:1})
-  })
-  it('cannot open checkout through a client-supplied price or an unconfigured server',async()=>{
-    const user=await owner();await expect(createCheckout(user,{plan:'focus',price:'price_cheaper'})).rejects.toMatchObject({code:'BILLING_UNAVAILABLE'})
-    openConfiguration();vi.stubEnv('NODE_ENV','production')
+  it.each([
+    ['STRIPE_SECRET_KEY', 'sk_test_fixture'],
+    ['STRIPE_PRICE_GROWTH', 'price_operator'],
+    ['APP_ORIGIN', 'https://example.com/untrusted'],
+    ['GROWTH_MAX_CALL_KRW', 'NaN'],
+    ['AI_TIMEOUT_MS', '0'],
+    ['GROWTH_GENERATION_PAUSED', 'true'],
+  ])('rejects invalid readiness %s=%s', (key, value) => {
+    expect(paidCheckoutAvailable()).toBe(true)
+    vi.stubEnv(key, value)
     expect(paidCheckoutAvailable()).toBe(false)
-    await expect(createCheckout(user,{plan:'focus'})).rejects.toMatchObject({code:'BILLING_UNAVAILABLE'})
   })
-  it('checks verification and workspace suitability before making any Stripe request',async()=>{
-    openConfiguration();const user=await owner(),fetchMock=vi.fn();vi.stubGlobal('fetch',fetchMock)
-    await expect(createCheckout(user,{plan:'focus'})).rejects.toMatchObject({code:'EMAIL_VERIFICATION_REQUIRED'})
-    saveRecord(user.id,'email_verified','current',{})
-    await expect(createCheckout(user,{plan:'focus'})).rejects.toMatchObject({code:'WORKSPACE_SETUP_REQUIRED'})
-    expect(fetchMock).not.toHaveBeenCalled()
+  it.each([
+    { plan: 'growth' },
+    { price: 'cheap' },
+    { owner: 'other' },
+    { quantity: 2 },
+    { paid: true },
+    { consent: true },
+  ])('does not trust client selection %j', async (input) => {
+    await expect(createCheckout(user, input, f.stripe)).rejects.toMatchObject({
+      code: 'INVALID_BILLING_INPUT',
+    })
+    expect(f.api.prices.retrieve).not.toHaveBeenCalled()
   })
-  it('uses the server catalog, tax calculation, and one idempotent checkout intent',async()=>{
-    openConfiguration();const user=await owner();ready(user.id)
-    const stripe=new Stripe('sk_test_fixture')
-    vi.spyOn(Object.getPrototypeOf(stripe.prices),'retrieve').mockResolvedValue({id:'price_focus',active:true,currency:'usd',unit_amount:14900,tax_behavior:'exclusive',recurring:{interval:'month',interval_count:1}})
-    const customer=vi.spyOn(Object.getPrototypeOf(stripe.customers),'create').mockResolvedValue({id:'cus_checkout'})
-    vi.spyOn(Object.getPrototypeOf(stripe.subscriptions),'list').mockResolvedValue({data:[],has_more:false})
-    const checkout=vi.spyOn(Object.getPrototypeOf(stripe.checkout.sessions),'create').mockResolvedValue({url:'https://checkout.stripe.com/c/pay/fixture'})
-    expect(await createCheckout(user,{plan:'focus',price:'price_attack',amount:1})).toContain('checkout.stripe.com')
-    await createCheckout(user,{plan:'focus'})
-    expect(customer).toHaveBeenCalledTimes(1)
-    expect(checkout.mock.calls[0][0]).toMatchObject({mode:'subscription',customer:'cus_checkout',line_items:[{price:'price_focus',quantity:1}],automatic_tax:{enabled:true}})
-    expect(checkout.mock.calls[0][1]).toEqual(checkout.mock.calls[1][1])
-    expect(billingSummary(user.id).plan).toBe('free')
-    await expect(createCheckout(user,{plan:'growth'})).rejects.toMatchObject({code:'BILLING_CATALOG_MISMATCH'})
+  it('requires verified email before contacting the provider', async () => {
+    database().prepare("DELETE FROM records WHERE kind='email_verified'").run()
+    await expect(createCheckout(user, {}, f.stripe)).rejects.toMatchObject({
+      code: 'EMAIL_VERIFICATION_REQUIRED',
+    })
+    expect(f.api.prices.retrieve).not.toHaveBeenCalled()
   })
-  it('refuses a second subscription for an existing customer',async()=>{
-    openConfiguration();const user=await owner();ready(user.id);database().prepare('INSERT INTO billing_customers(owner_id,customer_id) VALUES(?,?)').run(user.id,'cus_existing')
-    const stripe=new Stripe('sk_test_fixture')
-    vi.spyOn(Object.getPrototypeOf(stripe.prices),'retrieve').mockResolvedValue({id:'price_focus',active:true,currency:'usd',unit_amount:14900,tax_behavior:'exclusive',recurring:{interval:'month',interval_count:1}})
-    vi.spyOn(Object.getPrototypeOf(stripe.subscriptions),'list').mockResolvedValue({data:[subscription()],has_more:false})
-    await expect(createCheckout(user,{plan:'focus'})).rejects.toMatchObject({code:'SUBSCRIPTION_EXISTS'})
+  it('creates only one USD 79 monthly unit with explicit consent, no trial, and retry idempotency; checkout itself grants no access', async () => {
+    f.api.subscriptions.list.mockResolvedValue({ data: [], has_more: false })
+    await createCheckout(user, {}, f.stripe)
+    await createCheckout(user, {}, f.stripe)
+    const calls = f.api.checkout.sessions.create.mock.calls as unknown as Array<
+      [Stripe.Checkout.SessionCreateParams, { idempotencyKey: string }]
+    >
+    expect(calls[0][0]).toMatchObject({
+      mode: 'subscription',
+      line_items: [{ price: 'price_operator', quantity: 1 }],
+      consent_collection: { terms_of_service: 'required' },
+      allow_promotion_codes: false,
+    })
+    expect(calls[0][0].subscription_data).not.toHaveProperty(
+      'trial_period_days',
+    )
+    expect(calls[0][1]).toEqual(calls[1][1])
+    expect(f.api.customers.create).toHaveBeenCalledTimes(1)
+    expect(growthEntitlement(user.id).active).toBe(false)
   })
-  it('rejects forged, expired, and modified signatures',async()=>{
-    const stripe=new Stripe('sk_test_fixture'),body=JSON.stringify({id:'evt_signed',type:'ping',data:{object:{}}})
-    const header=stripe.webhooks.generateTestHeaderString({payload:body,secret:'whsec_fixture'})
-    await expect(handleBillingWebhook(`${body} `,header)).rejects.toMatchObject({code:'INVALID_SIGNATURE'})
-    const expired=stripe.webhooks.generateTestHeaderString({payload:body,secret:'whsec_fixture',timestamp:Math.floor(Date.now()/1000)-600})
-    await expect(handleBillingWebhook(body,expired)).rejects.toMatchObject({code:'INVALID_SIGNATURE'})
-    await handleBillingWebhook(body,header);await handleBillingWebhook(body,header)
-    expect(database().prepare('SELECT count(*) AS n FROM billing_events').get()).toMatchObject({n:1})
+  it('blocks legacy or pending subscriptions and never modifies them', async () => {
+    link()
+    f.sub.metadata = { ...metadata, nexora_catalog: 'legacy-creative' }
+    await expect(createCheckout(user, {}, f.stripe)).rejects.toMatchObject({
+      code: 'SUBSCRIPTION_EXISTS',
+    })
+    expect(f.api.subscriptions.update).not.toHaveBeenCalled()
+    expect(f.api.subscriptions.cancel).not.toHaveBeenCalled()
   })
-  it('syncs current provider state and rejects an incorrect catalog price',async()=>{
-    const user=await owner();database().prepare('INSERT INTO billing_customers(owner_id,customer_id) VALUES(?,?)').run(user.id,'cus_fixture')
-    const list=vi.fn().mockResolvedValue({data:[subscription()],has_more:false}),stripe={subscriptions:{list}} as unknown as Stripe
-    await syncBilling(user.id,stripe);expect(billingSummary(user.id).plan).toBe('focus')
-    list.mockResolvedValue({data:[subscription({latest_invoice:{status:'open'}})],has_more:false});await syncBilling(user.id,stripe);expect(billingSummary(user.id).plan).toBe('free')
-    const wrong=subscription();wrong.items.data[0].price.unit_amount=9900;list.mockResolvedValue({data:[wrong],has_more:false});await syncBilling(user.id,stripe);expect(billingSummary(user.id).plan).toBe('free')
+  it.each([14900, 29900, 0, 7901])(
+    'rejects catalog amount %i before creating a customer or checkout',
+    async (amount) => {
+      f.price.unit_amount = amount
+      await expect(createCheckout(user, {}, f.stripe)).rejects.toMatchObject({
+        code: 'BILLING_CATALOG_MISMATCH',
+      })
+      expect(f.api.customers.create).not.toHaveBeenCalled()
+      expect(f.api.checkout.sessions.create).not.toHaveBeenCalled()
+    },
+  )
+})
+
+describe('paid entitlement reconciliation', () => {
+  it('grants exact 2 × 6 = 12 allowance and real provider period; cancellation at period end retains access until expiry', async () => {
+    link()
+    f.sub.cancel_at_period_end = true
+    await syncBilling(user.id, f.stripe)
+    expect(growthEntitlement(user.id)).toMatchObject({
+      active: true,
+      packagesLimit: 2,
+      assetsPerPackage: 6,
+      designsLimit: 12,
+      periodStart: new Date(start * 1000).toISOString(),
+      periodEnd: new Date(end * 1000).toISOString(),
+      cancelAtPeriodEnd: true,
+    })
+    const period = growthEntitlement(user.id)
+    saveRecord(user.id, 'growth_attempt', 'a', {
+      periodStart: period.periodStart,
+      periodEnd: period.periodEnd,
+      creates: 1,
+      designs: 6,
+    })
+    saveRecord(user.id, 'job', 'legacy-job', {
+      status: 'succeeded',
+      createdAt: new Date().toISOString(),
+    })
+    expect(billingSummary(user.id).packagesUsed).toBe(1)
+    expect(canDeleteBillingAccount(user.id)).toBe(false)
+    vi.spyOn(Date, 'now').mockReturnValue(end * 1000)
+    expect(growthEntitlement(user.id).active).toBe(false)
   })
-  it('does not let a slower earlier sync overwrite a completed newer sync',async()=>{
-    const user=await owner();database().prepare('INSERT INTO billing_customers(owner_id,customer_id) VALUES(?,?)').run(user.id,'cus_fixture')
-    let resolveFirst!:(value:unknown)=>void
-    const list=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{resolveFirst=resolve})).mockResolvedValueOnce({data:[subscription({status:'canceled'})],has_more:false})
-    const stripe={subscriptions:{list}} as unknown as Stripe,first=syncBilling(user.id,stripe)
-    await syncBilling(user.id,stripe);resolveFirst({data:[subscription()],has_more:false});await first
-    expect(billingSummary(user.id).status).toBe('canceled')
+  it.each([
+    'unpaid',
+    'zero',
+    'credit',
+    'refund',
+    'dispute',
+    'quantity',
+    'period',
+    'consent',
+    'owner',
+    'testmode',
+    'trial',
+    'past_due',
+    'canceled',
+  ])('denies %s without deleting saved data', async (mode) => {
+    link()
+    saveRecord(user.id, 'saved_work', 'draft', { title: 'Keep' })
+    if (mode === 'unpaid') f.invoice.status = 'open'
+    if (mode === 'zero') f.invoice.amount_paid = 0
+    if (mode === 'credit') f.payment.payment.type = 'payment_record'
+    if (mode === 'refund') f.charge.amount_refunded = 1
+    if (mode === 'dispute') f.charge.disputed = true
+    if (mode === 'quantity') f.sub.items.data[0].quantity = 2
+    if (mode === 'period') f.invoice.lines.data[0].period.start--
+    if (mode === 'consent') f.session.consent.terms_of_service = 'not_accepted'
+    if (mode === 'owner') f.session.client_reference_id = 'other'
+    if (mode === 'testmode') f.charge.livemode = false
+    if (mode === 'trial') f.sub.trial_end = end as unknown as null
+    if (mode === 'past_due' || mode === 'canceled') f.sub.status = mode
+    await syncBilling(user.id, f.stripe)
+    expect(growthEntitlement(user.id).active).toBe(false)
+    expect(getRecord(user.id, 'saved_work', 'draft')).toEqual({ title: 'Keep' })
+  })
+  it('fails closed on stale proof, provider failure, and truncated subscription lists', async () => {
+    link()
+    await syncBilling(user.id, f.stripe)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 300001)
+    expect(growthEntitlement(user.id).active).toBe(false)
+    vi.restoreAllMocks()
+    f.api.subscriptions.list.mockRejectedValueOnce(new Error('offline'))
+    await expect(syncBilling(user.id, f.stripe)).rejects.toThrow('offline')
+    expect(growthEntitlement(user.id).active).toBe(false)
+    f.api.subscriptions.list.mockResolvedValueOnce({
+      has_more: true,
+      data: [f.sub],
+    })
+    await expect(syncBilling(user.id, f.stripe)).rejects.toMatchObject({
+      code: 'BILLING_REVIEW_REQUIRED',
+    })
+  })
+  it('keeps legacy snapshots unchanged, surfaces migration, supports portal despite closed sales, and guards account deletion', async () => {
+    link()
+    f.sub.metadata = { ...metadata, nexora_catalog: 'legacy' }
+    const legacy = {
+      id: f.sub.id,
+      plan: 'growth',
+      status: 'active',
+      paid: true,
+      amount: 29900,
+    }
+    saveRecord(user.id, 'billing', 'current', legacy)
+    vi.stubEnv('GROWTH_CHECKOUT_ENABLED', 'false')
+    await syncBilling(user.id, f.stripe)
+    expect(getRecord(user.id, 'billing', 'current')).toEqual(legacy)
+    expect(billingSummary(user.id)).toMatchObject({
+      active: false,
+      legacySubscription: true,
+      portalAvailable: true,
+    })
+    expect(billingSummary(user.id).migrationMessage).toContain(
+      'not been converted',
+    )
+    expect(await createPortal(user.id, f.stripe)).toContain(
+      'billing.stripe.com',
+    )
+    expect(canDeleteBillingAccount(user.id)).toBe(false)
+    f.sub.status = 'canceled'
+    await syncBilling(user.id, f.stripe)
+    expect(canDeleteBillingAccount(user.id)).toBe(true)
+    database()
+      .prepare(
+        'UPDATE billing_customers SET checkout_key=?,checkout_expires=? WHERE owner_id=?',
+      )
+      .run('pending', Date.now() + 60000, user.id)
+    expect(canDeleteBillingAccount(user.id)).toBe(false)
+  })
+  it('fences a slower sync so it cannot overwrite a newer cancellation', async () => {
+    link()
+    let resolveFirst!: (value: {
+      data: (typeof f.sub)[]
+      has_more: boolean
+    }) => void
+    f.api.subscriptions.list.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        }),
+    )
+    const first = syncBilling(user.id, f.stripe)
+    f.api.subscriptions.list.mockResolvedValueOnce({
+      has_more: false,
+      data: [{ ...f.sub, status: 'canceled' }],
+    })
+    await syncBilling(user.id, f.stripe)
+    resolveFirst({ has_more: false, data: [f.sub] })
+    await first
+    expect(growthEntitlement(user.id).active).toBe(false)
+    expect(canDeleteBillingAccount(user.id)).toBe(true)
   })
 })
-describe('account email tokens',()=>{
-  it('sends no email without configuration and never stores a raw token',async()=>{
-    const user=await owner();vi.stubEnv('RESEND_API_KEY','');await expect(requestAccountEmail(user.email,'reset')).rejects.toMatchObject({code:'EMAIL_UNAVAILABLE'})
-    vi.stubEnv('RESEND_API_KEY','fixture-key');vi.stubEnv('NEXORA_EMAIL_FROM','NEXORA <account@example.com>');vi.stubEnv('APP_ORIGIN','https://example.com')
-    const fetchMock=vi.fn().mockResolvedValue(new Response('{}'));vi.stubGlobal('fetch',fetchMock)
-    await requestAccountEmail(user.email,'verify')
-    const body=JSON.parse(fetchMock.mock.calls[0][1].body),token=body.text.match(/token=([a-f0-9]{64})/)[1]
-    expect(database().prepare('SELECT token_hash FROM account_tokens').get()).toEqual({token_hash:createHash('sha256').update(token).digest('hex')})
-    await completeAccountToken({purpose:'verify',token});expect(billingSummary(user.id).emailVerified).toBe(true)
-    await expect(completeAccountToken({purpose:'verify',token})).rejects.toMatchObject({code:'INVALID_TOKEN'})
+
+describe('signed webhook trust boundary', () => {
+  function sign(event: unknown, timestamp?: number) {
+    const body = JSON.stringify(event),
+      signature = f.api.webhooks.generateTestHeaderString({
+        payload: body,
+        secret: 'whsec_fixture',
+        timestamp,
+      })
+    return { body, signature }
+  }
+  it('rejects forged, expired, modified and wrong-mode events', async () => {
+    const event = {
+        id: 'evt_one',
+        type: 'ping',
+        livemode: true,
+        data: { object: {} },
+      },
+      signed = sign(event)
+    await expect(
+      handleBillingWebhook(signed.body, 'forged', f.stripe),
+    ).rejects.toMatchObject({ code: 'INVALID_SIGNATURE' })
+    await expect(
+      handleBillingWebhook(signed.body + ' ', signed.signature, f.stripe),
+    ).rejects.toMatchObject({ code: 'INVALID_SIGNATURE' })
+    const old = sign(event, Math.floor(Date.now() / 1000) - 600)
+    await expect(
+      handleBillingWebhook(old.body, old.signature, f.stripe),
+    ).rejects.toMatchObject({ code: 'INVALID_SIGNATURE' })
+    const wrong = sign({ ...event, livemode: false })
+    await expect(
+      handleBillingWebhook(wrong.body, wrong.signature, f.stripe),
+    ).rejects.toMatchObject({ code: 'BILLING_MODE_MISMATCH' })
   })
-  it('resets once, rejects expiry/purpose substitution, and invalidates existing sessions',async()=>{
-    const user=await owner();sessionCookie(new Request('https://example.com'),user.id)
-    const token='a'.repeat(64),tokenHash=createHash('sha256').update(token).digest('hex')
-    database().prepare('INSERT INTO account_tokens VALUES(?,?,?,?,?)').run(tokenHash,user.id,'reset',Date.now()+60_000,Date.now())
-    await expect(completeAccountToken({purpose:'verify',token})).rejects.toMatchObject({code:'INVALID_TOKEN'})
-    await completeAccountToken({purpose:'reset',token,password:'a-new-fixture-password-123'})
-    expect(database().prepare('SELECT count(*) AS n FROM sessions').get()).toMatchObject({n:0})
-    await expect(authenticate({email:user.email,password:'fixture-password-12345'},false)).rejects.toMatchObject({code:'INVALID_CREDENTIALS'})
-    expect((await authenticate({email:user.email,password:'a-new-fixture-password-123'},false)).id).toBe(user.id)
-    await expect(completeAccountToken({purpose:'reset',token,password:'another-password-12345'})).rejects.toMatchObject({code:'INVALID_TOKEN'})
-    database().prepare('INSERT INTO account_tokens VALUES(?,?,?,?,?)').run(tokenHash,user.id,'reset',Date.now()-1,Date.now()-1000)
-    await expect(completeAccountToken({purpose:'reset',token,password:'another-password-12345'})).rejects.toMatchObject({code:'INVALID_TOKEN'})
+  it('reconciles current provider state once per event, revokes partial refund, and cannot restore from out-of-order events', async () => {
+    link()
+    await syncBilling(user.id, f.stripe)
+    expect(growthEntitlement(user.id).active).toBe(true)
+    const refund = sign({
+      id: 'evt_refund',
+      livemode: true,
+      type: 'charge.refunded',
+      data: {
+        object: { id: 'ch_paid', customer: 'cus_owner', amount_refunded: 1 },
+      },
+    })
+    await handleBillingWebhook(refund.body, refund.signature, f.stripe)
+    const calls = f.api.subscriptions.list.mock.calls.length
+    await handleBillingWebhook(refund.body, refund.signature, f.stripe)
+    expect(f.api.subscriptions.list).toHaveBeenCalledTimes(calls)
+    expect(growthEntitlement(user.id).active).toBe(false)
+    const stale = sign({
+      id: 'evt_stale',
+      livemode: true,
+      type: 'invoice.paid',
+      data: { object: { id: 'in_paid', customer: 'cus_owner' } },
+    })
+    await handleBillingWebhook(stale.body, stale.signature, f.stripe)
+    expect(growthEntitlement(user.id).active).toBe(false)
   })
 })

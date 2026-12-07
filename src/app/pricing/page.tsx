@@ -1,43 +1,134 @@
-import type { Metadata } from 'next'
-import Link from 'next/link'
-import { ArrowRight, ShieldCheck } from 'lucide-react'
-import { PricingPlans } from '@/components/marketing/PricingPlans'
-import { CreativeOverview } from '@/components/marketing/CreativeOverview'
-import { CreativeOfferPlanner } from '@/components/marketing/CreativeOfferPlanner'
-import { CREATIVE_PLANS, FIRST_CAMPAIGN, LONG_VIDEO_PACKS, MOTION_PACKS, MOTION_SCENE_SECONDS } from '@/lib/marketing/creative-plans'
+import Link from "next/link";
 
-const [focus, growth, pro] = CREATIVE_PLANS
-export const metadata: Metadata = {
-  title: 'Ad creative plans & pricing',
-  description: `Explore free. Planned First Promotion $${FIRST_CAMPAIGN.oneTimeUsd} once, Core $${focus.monthlyUsd}/month, Plus $${growth.monthlyUsd}/month, Pro $${pro.monthlyUsd}/month. Matching ad images and finished promotion videos, with optional AI motion source packs.`,
-}
-const faqs = [
-  ['Can I buy these creative offers now?', 'Not yet. First Promotion, monthly creative plans, and long-video packs are in development. Their checkout is closed until media delivery, billing, and operator verification are complete. The free business check and the fictional text walkthrough are available now without a card.'],
-  ['What if I do not want a subscription?', `First Promotion Starter is $${FIRST_CAMPAIGN.oneTimeUsd} once for a business context summary, one promotion brief, ${FIRST_CAMPAIGN.hooks} hooks, ${FIRST_CAMPAIGN.copyVariants} copy variants, and ${FIRST_CAMPAIGN.ctas} CTA. It does not include image or video production, does not start a subscription, and is valid for ${FIRST_CAMPAIGN.expiryDays} days after purchase. Core is also available directly; Starter is optional.`],
-  ['What does a long video include?', `A 30-second or longer promotion video is assembled from multiple short scenes, with captions, CTA, and optional audio depending on the selected pack. The planned one-time prices are ${LONG_VIDEO_PACKS.filter(pack => pack.tier === 'basic').map(pack => `${pack.seconds}s $${pack.oneTimeUsd}`).join(', ')}. This is a production purchase, not advertising spend.`],
-  ['What does optional AI motion cost?', `One ${MOTION_SCENE_SECONDS}-second AI motion source scene is planned at $${MOTION_PACKS[0].oneTimeUsd}; five scenes (${MOTION_SCENE_SECONDS * MOTION_PACKS[1].scenes}s total) at $${MOTION_PACKS[1].oneTimeUsd}. Choose monthly scenes that renew with your Core, Plus, or Pro subscription, or a one-time pack from Plan & billing. These are source scenes, not finished advertisements. Monthly scene quantities reset each paid period; one-time packs last 30 days. The base plan alone includes no new AI motion. Reusing a saved scene does not consume another scene.`],
-  ['What is a promotion?', 'One offer, one customer goal, and one selected channel. NEXORA connects the business problem, the reviewable result, actual use, and the next question. Promotion is a work context, not the subscription value or a promise of a fixed number of campaigns.' ],
-  ['Do different sizes or manual edits count as new creations?', 'The planned allowance counts new image designs and new video edits. Exporting the same image in three sizes counts as one design. Text-only edits and re-exporting without generating media do not use another creation. A new voiceover or scene sequence counts toward a new video edit; newly generated moving footage uses a separately purchased AI scene. The required allowance will be shown before every generation.'],
-  ['What happens if a generation fails?', 'The planned policy is to release the allowance reserved for a confirmed failed operation. A successful new generation or regeneration uses its allowance. An outcome still being checked stays pending to avoid duplicate requests. If a final edit fails, successfully generated images or scenes remain available.'],
-  ['Why would I choose this over a general generation tool?', 'The planned value is the connected work: enter your offer, carry the same facts and branding into copy, images, and video, review the exact version, and export it. This is not a promise of better ad performance. The current demo demonstrates text review only; it does not prove image or video quality.'],
-  ['Are these unlimited plans or a production agency?', 'These are planned self-service offers for one business and one account owner. Dedicated human editing, custom filming, automatic posting, ad spending, and automatic analytics imports are outside the offer. You review product accuracy, claims, rights, and the final channel action before publishing.'],
-  ['How will billing, taxes, and cancellation work?', 'Prices are in USD before applicable tax. Core, Plus, and Pro renew automatically every month until you cancel in Plan & billing. Selected monthly AI motion source packs renew with the base plan. Quantity changes take effect at the next billing date, without an immediate charge or change to the paid current period. One-time extras and finished long-video packs do not alter recurring quantities. Cancellation stops the next renewal and retains access through the paid period. There is no annual commitment, automatic overage, or rollover. Only the standalone First Promotion and explicitly selected one-time packs are nonrecurring. Cancellation, failed-generation handling, and final refund terms must be available before payment. The planned policy releases allowance for confirmed failed operations. A successful result that you dislike is not a confirmed technical failure. Existing text subscriptions keep their confirmed price and rights.'],
-]
+export const metadata = { title: "Growth Operator pricing" };
 
-export default function PricingPage() {
-  return <div className="nx-marketing nx-container nx-section !max-w-[1240px]">
-    <header className="nx-route-banner"><p className="nx-eyebrow">ONE OFFER. ONE GOAL. ONE CHANNEL.</p><h1 className="nx-heading mt-7">Make the next promotion<br/>ready to review.</h1><p className="nx-copy mt-6 max-w-xl">NEXORA helps you choose one product or service, prepare channel-ready image, video, and copy, approve the exact version, and record what happened. NEXORA does not pay your advertising budget or promise a result.</p><p className="mt-5 flex items-center gap-2 text-xs text-[var(--muted)]"><ShieldCheck size={16}/>Monthly plans renew automatically · Long videos are one-time purchases</p></header>
-    <p role="status" className="nx-price-availability"><strong>Creative plans are coming soon.</strong> Prices and allowances below are the current launch proposal. Image and video production, channel connectors, and billing are still being verified; these plans are not available for purchase. Explore the free workspace now; no card is needed.</p>
-    <section className="nx-first-campaign" aria-labelledby="first-campaign-title"><div><p className="nx-eyebrow">START SMALL · OPTIONAL ONE-TIME OFFER</p><h2 id="first-campaign-title">Clarify your first marketing move.</h2><p>Business context summary, one promotion brief, {FIRST_CAMPAIGN.hooks} hooks, {FIRST_CAMPAIGN.copyVariants} copy variants, and {FIRST_CAMPAIGN.ctas} CTA. No automatic subscription and no media production included. Long videos from 30 to 90 seconds are separate one-time purchases and never include ad spend.</p></div><div><p className="nx-entry-price">${FIRST_CAMPAIGN.oneTimeUsd}<span> once</span></p><p className="nx-offer-small">Optional · Core is available directly · {FIRST_CAMPAIGN.expiryDays}-day validity</p><button className="nx-button nx-button-secondary" disabled>First Promotion Starter coming soon</button></div></section>
-    <PricingPlans/>
-    <CreativeOfferPlanner/>
-    <section className="nx-creative-allowance-note"><ClarityExample/><div><h2>Finished edits and AI footage are different.</h2><p>Your plan covers photo-based video editing. Optional AI scenes provide newly generated moving footage to place inside those edits. An 8-second scene does not turn an entire 30-second video into new AI footage.</p><p>Each image is one design, even when exported in three sizes. Saved scenes can appear in more than one video without being generated again.</p></div></section>
-    <CreativeOverview/>
-    <section className="nx-price-explainer"><div><p className="nx-eyebrow">KNOW WHAT YOU ARE PAYING FOR</p><h2 className="mt-5 text-3xl font-medium tracking-tight">Your product.<br/>A reviewable result.<br/>A clear price.</h2><Link href="/demo" className="mt-6 inline-flex items-center gap-2 text-sm font-semibold">Try the current text walkthrough <ArrowRight size={15}/></Link><p className="nx-offer-small">Fictional text example only. Image and video samples are not available yet.</p></div><ol>{['Check the offer, product facts, and the customer action', 'Use the same branding across copy, images, and photo-based video', 'See the allowance and any optional motion price before generation', 'Review product accuracy and approve the exact version', 'Export your files; no automatic posting or ad spend'].map((text, i) => <li key={text}><span>{String(i + 1).padStart(2, '0')}</span>{text}</li>)}</ol></section>
-    <section className="max-w-3xl mx-auto pb-6"><p className="nx-eyebrow mb-6">Before you decide</p>{faqs.map(([question, answer]) => <details className="nx-price-faq" key={question}><summary>{question}</summary><p>{answer}</p></details>)}<p className="mt-8 text-xs leading-7 text-[var(--muted)]">Read the <Link href="/terms" className="underline">terms and refund policy</Link> and <Link href="/privacy" className="underline">privacy notice</Link>. Already have an account? <Link href="/workspace#billing" className="underline">Open Plan & billing</Link>.</p></section>
-  </div>
-}
+export default function Page() {
+  return (
+    <div className="page">
+      <div className="page-title anim-enter">
+        <div>
+          <p className="eyebrow">Clear scope · One plan</p>
+          <h1>
+            Make room for <em>the next move.</em>
+          </h1>
+          <p className="page-lead">
+            Predictable monthly allowance designed around complete, reviewable
+            campaign packages—with zero hidden overages.
+          </p>
+        </div>
+      </div>
 
-function ClarityExample() {
-  return <div className="nx-creative-example" aria-label={`Optional five-scene pack: ${MOTION_PACKS[1].scenes} scenes of ${MOTION_SCENE_SECONDS} seconds, ${MOTION_PACKS[1].scenes * MOTION_SCENE_SECONDS} seconds total`}><strong>{MOTION_PACKS[1].scenes} <span>×</span> {MOTION_SCENE_SECONDS}s</strong><span>Optional AI motion scenes</span><i/><strong>${MOTION_PACKS[1].oneTimeUsd} <small>/ month or once</small></strong><span>{MOTION_PACKS[1].scenes * MOTION_SCENE_SECONDS}s of footage · reuse in your edits</span></div>
+      <div className="two-grid pricing-grid anim-enter delay-1">
+        <section className="card plan-featured">
+          <div className="plan-badge-row">
+            <p className="eyebrow on-dark">Growth Operator</p>
+            <span className="badge on-dark">Single focused plan</span>
+          </div>
+          <h2 className="price on-dark">
+            $79<span> / month</span>
+          </h2>
+          <p className="on-dark-muted">
+            USD, before applicable tax. Monthly recurring subscription only when
+            checkout is enabled and you explicitly complete payment.
+          </p>
+          <ul className="check-list on-dark-list">
+            <li>2 campaign creation slots per confirmed paid month</li>
+            <li>12 static SVG designs total, including revisions</li>
+            <li>Up to 6 designs per campaign request</li>
+            <li>
+              Business context, per-order offer economics, and channel copy
+            </li>
+            <li>
+              Review, local choice edit, approve, and exact-version export
+            </li>
+            <li>Manual outcome recording and next decisions</li>
+          </ul>
+          <div className="actions">
+            <Link className="button on-dark" href="/account#billing">
+              <span>Check plan availability</span>
+              <span className="btn-arrow" aria-hidden="true">
+                ↗
+              </span>
+            </Link>
+            <Link className="button ghost-dark" href="/sample">
+              Try the free sample
+            </Link>
+          </div>
+          <p className="micro on-dark-micro">
+            This link does not charge you or activate access. Only the server
+            can confirm an active paid period.
+          </p>
+        </section>
+
+        <section className="card boundary-panel">
+          <p className="eyebrow">Honest boundaries</p>
+          <h2 className="card-title">Know what’s included—and what isn’t.</h2>
+          <p>
+            The free sample is a limited, offline offer-economics check. No
+            account or card is needed. Saved profile access is free; new
+            campaign generation requires confirmed paid access and an available
+            runtime.
+          </p>
+          <p>
+            New campaigns reserve campaign slots. Every generation or revision
+            reserves design slots. Failed and interrupted requests retain these
+            reservations; there are no unlimited retries. Unused allowance
+            expires at period end. No automatic overage is charged.
+          </p>
+          <p>
+            Designs are static SVG layouts with offline PNG download. This plan
+            does not include video, AI product photography, automatic posting,
+            ad spend, imported analytics, team seats, or managed human
+            production. You review and publish manually.
+          </p>
+          <p>
+            Existing subscriptions are not automatically converted. Use Account
+            billing controls for supported billing management and historical
+            files.
+          </p>
+          <div className="actions">
+            <Link className="button secondary small" href="/terms">
+              Read full terms &amp; billing scope
+            </Link>
+          </div>
+        </section>
+      </div>
+
+      <section className="section">
+        <div className="section-heading">
+          <p className="eyebrow">Straight answers</p>
+          <h2>Before you decide.</h2>
+        </div>
+        <div className="three-grid">
+          <article className="card">
+            <span className="step">01 / EXPECTATIONS</span>
+            <h3>Are results guaranteed?</h3>
+            <p>
+              No. Economics are estimates from your inputs. Marketing drafts
+              require review. Outcomes are entered by you, not invented or
+              automatically attributed.
+            </p>
+          </article>
+          <article className="card">
+            <span className="step">02 / CANCELLATION</span>
+            <h3>Can I cancel?</h3>
+            <p>
+              Use Manage billing in Account when available. Cancellation stops
+              future renewal, not the current paid period. It does not issue an
+              automatic refund.
+            </p>
+          </article>
+          <article className="card">
+            <span className="step">03 / OWNERSHIP</span>
+            <h3>What can I download?</h3>
+            <p>
+              After exact-version approval, download an offline HTML package
+              with separate channel copy, SVG/PNG designs, economics, and
+              campaign data. Account records have a separate JSON export.
+            </p>
+          </article>
+        </div>
+      </section>
+    </div>
+  );
 }

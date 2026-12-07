@@ -1,13 +1,19 @@
-// Existing text subscription contract. Do not reprice active subscriptions from a marketing preview.
-import type { CreativePlanId } from '@/lib/marketing/creative-plans'
-export const PAID_PLANS = {
-  focus: { id: 'focus', name: 'Focus', monthlyUsd: 149, packages: 16, assetsPerPackage: 6, description: 'One business. A focused marketing routine.' },
-  growth: { id: 'growth', name: 'Growth', monthlyUsd: 299, packages: 48, assetsPerPackage: 12, description: 'More campaigns and message variations for one business.' },
+/** Only the isolated Growth Operator offer is available for new checkout. */
+export const GROWTH_PLAN = {
+  id: 'growth-operator',
+  name: 'Growth Operator',
+  monthlyUsd: 79,
+  amountCents: 7900,
+  currency: 'usd',
+  packages: 2,
+  assetsPerPackage: 6,
+  designsLimit: 12,
 } as const
-export type PaidPlanId = keyof typeof PAID_PLANS
-export function isPaidPlan(value: unknown): value is PaidPlanId { return value === 'focus' || value === 'growth' }
+export type PaidPlanId = 'growth-operator'
+
+/** Historical data shape only; not a purchasable catalog or Growth entitlement. */
 export interface CreativeBillingSummary {
-  plan: CreativePlanId
+  plan: 'focus' | 'growth' | 'pro'
   status: string
   paid: boolean
   monthlyScenes: number
@@ -21,17 +27,25 @@ export interface CreativeBillingSummary {
   oneTimeScenes: number
   longVideoSeconds: number
 }
-export interface BillingSummary {
-  plan: PaidPlanId | CreativePlanId | 'free'
-  status: string
-  packagesUsed: number
+export interface GrowthEntitlement {
+  active: boolean
+  periodStart: string
+  periodEnd: string
   packagesLimit: number
   assetsPerPackage: number
-  periodEnd: string | null
+  designsLimit: number
   cancelAtPeriodEnd: boolean
-  checkoutAvailable: boolean
+  status: string
+  reconciliationRequired: boolean
   portalAvailable: boolean
+  legacySubscription: boolean
+  migrationMessage: string | null
+}
+export interface BillingSummary extends GrowthEntitlement {
+  plan: PaidPlanId | 'free'
+  packagesUsed: number
+  checkoutAvailable: boolean
   emailVerified: boolean
   creative?: CreativeBillingSummary | null
-  creativeCheckoutAvailable?: boolean
+  creativeCheckoutAvailable?: false
 }

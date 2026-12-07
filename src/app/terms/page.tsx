@@ -1,4 +1,6 @@
-import { LegalNotice } from '@/components/marketing/LegalNotice'
-export const dynamic='force-dynamic'
-export const metadata={title:'Terms & refund policy'}
-export default function Page(){return <LegalNotice/>}
+import { Legal } from '@/components/growth/Legal'
+export const dynamic = 'force-dynamic'
+export const metadata = { title: 'Terms & scope' }
+export default function Page() {
+  return <Legal />
+}
