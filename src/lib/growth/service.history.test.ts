@@ -90,13 +90,13 @@ async function setup() {
   seed()
   await growthCommand(owner, { action: 'profile', profile, version: 0 })
 }
-async function create() {
+async function create(idempotencyKey = 'history_create_001') {
   return (
     await growthCommand(owner, {
       action: 'create',
       brief,
       profileVersion: 1,
-      idempotencyKey: 'history_create_001',
+      idempotencyKey,
     })
   ).campaign!
 }
@@ -181,7 +181,7 @@ describe('Growth immutable history and local edits', () => {
         outcome,
       })
     ).campaign!
-    mocks.generate.mockRejectedValue(
+    mocks.generate.mockRejectedValueOnce(
       new HttpError(502, 'PROVIDER_FAILED', 'private error'),
     )
     const failed = (
@@ -209,6 +209,11 @@ describe('Growth immutable history and local edits', () => {
     expect(
       getRecord('other-owner', 'growth_revision', `${first.id}:1`),
     ).toBeNull()
+    const next = await create('history_create_002')
+    expect(next.priorOutcome).toEqual(outcome)
+    const input = JSON.parse(mocks.generate.mock.calls.at(-1)![0].input)
+    expect(input.priorOutcome).toMatchObject({ orders: outcome.orders })
+    expect(input.priorOutcome).not.toHaveProperty('notes')
   })
   it('snapshots owner-confirmed profiles and invalidates old approvals without rewriting history', async () => {
     await setup()
@@ -387,6 +392,37 @@ describe('Growth immutable history and local edits', () => {
         (record) => record.outcome?.orders === 7,
       ),
     ).toBe(true)
+  })
+  it('uses the latest observation across archived versions after later campaign changes', async () => {
+    await setup()
+    const first = await approve(await create())
+    await growthCommand(owner, {
+      action: 'outcome',
+      id: first.id,
+      version: first.version,
+      outcome,
+    })
+    const second = await approve(await create('history_create_002'))
+    for (const orders of [7, 9]) {
+      await growthCommand(owner, {
+        action: 'outcome',
+        id: second.id,
+        version: second.version,
+        outcome: { ...outcome, orders },
+      })
+    }
+    await edit(second)
+    await growthCommand(owner, {
+      action: 'cancel',
+      id: first.id,
+      version: first.version,
+    })
+    seed(owner, 60000)
+    const third = await create('history_create_003')
+    expect(third.priorOutcome?.orders).toBe(9)
+    const input = JSON.parse(mocks.generate.mock.calls.at(-1)![0].input)
+    expect(input.priorOutcome).toMatchObject({ orders: 9 })
+    expect(input.priorOutcome).not.toHaveProperty('notes')
   })
   it('estimates exactly sanitized model-bound context, never long rendered content or private notes', async () => {
     await setup()
