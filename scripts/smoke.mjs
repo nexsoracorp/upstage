@@ -58,6 +58,10 @@ const req = (route, method = 'GET', body, session) =>
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     redirect: 'manual',
   })
+async function expectError(response, status, code) {
+  assert.equal(response.status, status, response.url)
+  assert.equal((await response.json()).code, code, response.url)
+}
 try {
   let ready = false
   for (let i = 0; i < 100; i++) {
@@ -92,6 +96,12 @@ try {
   })
   assert.ok(auth.ok)
   const cookie = auth.headers.get('set-cookie').split(';')[0]
+  for (const action of ['checkout', 'cancel', 'quantity', 'top-up', 'video-top-up'])
+    await expectError(
+      await req(`/api/billing/creative/${action}`, 'POST', {}, cookie),
+      410,
+      'LEGACY_BILLING_RETIRED',
+    )
   const profile = {
     businessName: 'Synthetic shop',
     offerName: 'Cup',
@@ -142,9 +152,16 @@ try {
     },
     cookie,
   )
-  assert.ok([402, 403, 503].includes(rejected.status))
+  await expectError(rejected, 503, 'GENERATION_PAUSED')
   const checkout = await req('/api/billing/checkout', 'POST', {}, cookie)
-  assert.equal(checkout.status, 503)
+  await expectError(checkout, 503, 'BILLING_UNAVAILABLE')
+  const workspace = await req('/api/growth', 'GET', undefined, cookie)
+  assert.equal(workspace.status, 200)
+  const { billing, campaigns, quota } = await workspace.json()
+  assert.equal(billing.active, false)
+  assert.deepEqual(campaigns, [])
+  assert.equal(quota.campaignsUsed, 0)
+  assert.equal(quota.designsUsed, 0)
   const exported = await req('/api/account/data', 'GET', undefined, cookie)
   assert.equal(exported.status, 200)
   assert.match(await exported.text(), /Synthetic shop/)
@@ -157,7 +174,7 @@ try {
   assert.equal(deletion.status, 200)
   assert.equal((await req('/api/growth', 'GET', undefined, cookie)).status, 401)
   console.log(
-    'PASS: isolated production pages, private routes, retired API, register/profile/conflict, disabled generation/checkout, personal export, erase and session revocation.',
+    'PASS: isolated production pages, private routes, retired APIs and billing, register/profile/conflict, paused generation, disabled checkout, unchanged access and usage, personal export, erase and session revocation.',
   )
 } finally {
   if (proc.exitCode === null) {

@@ -64,7 +64,7 @@ export interface Draft {
   photo?: SafePhoto
 }
 export interface PriorOutcome {
-  used: boolean
+  used: boolean | null
   orders: number | null
   revenueCents: number | null
   spendCents: number | null
@@ -427,7 +427,7 @@ function parseOutcome(raw: unknown): PriorOutcome {
     'decisions',
   ])
   if (
-    typeof r.used !== 'boolean' ||
+    (r.used !== null && typeof r.used !== 'boolean') ||
     !['manual', 'store', 'ads', 'analytics'].includes(r.source as string)
   )
     fail('Invalid prior measurement context.')

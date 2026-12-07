@@ -13,11 +13,13 @@ import { Field, Notice, download, message, money } from './shared'
 export function CampaignReview({
   campaign,
   currentProfileVersion,
+  canEditInPaidPeriod,
   busy,
   command,
 }: {
   campaign: GrowthCampaign
   currentProfileVersion: number
+  canEditInPaidPeriod: boolean
   busy: boolean
   command: (input: GrowthRequest) => Promise<void>
 }) {
@@ -25,6 +27,9 @@ export function CampaignReview({
     [error, setError] = useState(''),
     [downloading, setDownloading] = useState(false)
   const current = campaign.profileVersion === currentProfileVersion,
+    editable =
+      current &&
+      (campaign.status === 'draft' || campaign.status === 'approved'),
     approved =
       current &&
       campaign.status === 'approved' &&
@@ -87,22 +92,25 @@ export function CampaignReview({
         )}
         {campaign.draft && (
           <>
-            <ChoiceEditor
-              draft={campaign.draft}
-              disabled={
-                busy ||
-                !current ||
-                !['draft', 'approved'].includes(campaign.status)
-              }
-              onSave={(choices) =>
-                command({
-                  action: 'edit',
-                  id: campaign.id,
-                  version: campaign.version,
-                  choices,
-                })
-              }
-            />
+            {editable &&
+              (canEditInPaidPeriod ? (
+                <ChoiceEditor
+                  draft={campaign.draft}
+                  disabled={busy}
+                  onSave={(choices) =>
+                    command({
+                      action: 'edit',
+                      id: campaign.id,
+                      version: campaign.version,
+                      choices,
+                    })
+                  }
+                />
+              ) : (
+                <Notice>
+                  Local edits require this campaign’s current paid period.
+                </Notice>
+              ))}
             <h3>Channel copy</h3>
             {campaign.draft.copy.map((copy) => (
               <article key={copy.id} className="copy-card">
@@ -268,7 +276,10 @@ function OutcomeForm({
 }) {
   const old = campaign.outcome,
     today = new Date().toISOString().slice(0, 10)
-  const [used, setUsed] = useState(old?.used ?? false),
+  const [used, setUsed] = useState(old?.used ?? null),
+    [source, setSource] = useState<GrowthOutcome['source']>(
+      old?.source ?? 'manual',
+    ),
     [start, setStart] = useState(old?.measurementStart || today),
     [end, setEnd] = useState(old?.measurementEnd || today),
     [orders, setOrders] = useState(
@@ -295,7 +306,7 @@ function OutcomeForm({
         used,
         measurementStart: start,
         measurementEnd: end,
-        source: 'manual',
+        source,
         orders: orders.trim() === '' ? null : Number(orders),
         revenueCents:
           revenue.trim() === '' ? null : Math.round(Number(revenue) * 100),
@@ -323,15 +334,32 @@ function OutcomeForm({
           revenue · {money(old.spendCents)} spend.
         </p>
       )}
-      <label className="check-row">
-        <input
-          type="checkbox"
-          checked={used}
-          onChange={(e) => setUsed(e.target.checked)}
-        />
-        I used this campaign.
-      </label>
       <div className="form-grid">
+        <Field label="Campaign use">
+          <select
+            value={used === null ? 'unknown' : used ? 'yes' : 'no'}
+            onChange={(e) =>
+              setUsed(
+                e.target.value === 'unknown' ? null : e.target.value === 'yes',
+              )
+            }
+          >
+            <option value="unknown">Unknown</option>
+            <option value="yes">Used</option>
+            <option value="no">Unused</option>
+          </select>
+        </Field>
+        <Field label="Measurement source">
+          <select
+            value={source}
+            onChange={(e) => setSource(e.target.value as GrowthOutcome['source'])}
+          >
+            <option value="manual">Manual observation</option>
+            <option value="store">Store records</option>
+            <option value="ads">Ad platform</option>
+            <option value="analytics">Analytics</option>
+          </select>
+        </Field>
         <Field label="Measurement start">
           <input
             type="date"

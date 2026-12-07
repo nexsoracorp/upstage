@@ -22,26 +22,13 @@ import {
   type Profile,
   type Brief,
   type Draft,
+  type PriorOutcome,
   type TokenUsage,
 } from './domain'
 
-export type GrowthDecision =
-  | 'repeat'
-  | 'reduce_discount'
-  | 'increase_discount'
-  | 'change_channel'
-  | 'pause'
-  | 'review_costs'
-export interface GrowthOutcome {
-  used: boolean
-  measurementStart: string
-  measurementEnd: string
-  source: 'manual' | 'store' | 'ads' | 'analytics'
-  orders: number | null
-  revenueCents: number | null
-  spendCents: number | null
+export type GrowthDecision = PriorOutcome['decisions'][number]
+export interface GrowthOutcome extends PriorOutcome {
   notes: string
-  decisions: GrowthDecision[]
 }
 export interface GrowthProfile {
   version: number
@@ -207,6 +194,31 @@ function archive(owner: string, campaign: GrowthCampaign) {
       `${key}:${hashPackage(JSON.stringify(revision))}`,
       revision,
     )
+}
+function latestOutcomeCampaign(owner: string): GrowthCampaign | undefined {
+  const campaigns = listRecords<GrowthCampaign>(owner, CAMPAIGN)
+  // Later profile edits or cancellation can change updatedAt without a new observation.
+  const latest = listRecords<GrowthAudit>(owner, 'growth_audit').findLast(
+    (event) =>
+      event.action === 'outcome' &&
+      event.campaignId !== null &&
+      event.version !== null,
+  )
+  if (latest) {
+    const matches = (campaign: GrowthCampaign) =>
+      campaign.id === latest.campaignId &&
+      campaign.version === latest.version &&
+      campaign.outcomeVersion === latest.version &&
+      campaign.outcome !== null
+    const observed =
+      campaigns.find(matches) ??
+      listRecords<GrowthCampaign>(owner, 'growth_revision').findLast(matches)
+    if (observed) return observed
+  }
+  return campaigns
+    .filter((campaign) => campaign.outcome && campaign.outcomeVersion !== null)
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+    .at(-1)
 }
 function snapshotProfile(owner: string, profile: GrowthProfile) {
   immutable(owner, 'growth_profile_revision', String(profile.version), {
@@ -452,13 +464,14 @@ function outcomeInput(raw: unknown): GrowthOutcome {
     'decisions',
   ])
   if (
-    typeof value.used !== 'boolean' ||
-    !['manual', 'store', 'ads', 'analytics'].includes(String(value.source))
+    (value.used !== null && typeof value.used !== 'boolean') ||
+    typeof value.source !== 'string' ||
+    !['manual', 'store', 'ads', 'analytics'].includes(value.source)
   )
     fail(
       400,
       'INVALID_INPUT',
-      'Specify whether the campaign was used and the measurement source.',
+      'Enter a valid campaign use status and measurement source.',
     )
   const date = (raw: unknown): string => {
     if (
@@ -505,7 +518,7 @@ function outcomeInput(raw: unknown): GrowthOutcome {
   )
     fail(400, 'INVALID_INPUT', 'Enter concise outcome notes and decisions.')
   return {
-    used: value.used as boolean,
+    used: value.used,
     measurementStart,
     measurementEnd,
     source: value.source as GrowthOutcome['source'],
@@ -812,10 +825,7 @@ async function generate(
         'This paid period’s campaign or design allowance is exhausted.',
       )
     const previous = creating
-      ? listRecords<GrowthCampaign>(owner, CAMPAIGN)
-          .filter((c) => c.outcome && c.outcomeVersion !== null)
-          .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-          .at(-1)
+      ? latestOutcomeCampaign(owner)
       : campaignFor(owner, campaignId, version)
     let priorDraft = previous?.draft ?? undefined
     // Domain defaults to retaining prior photos; explicit user removal must override that.

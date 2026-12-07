@@ -333,17 +333,31 @@ describe('Growth runtime integration', () => {
       id: first.id,
       version: 1,
     })
-    await growthCommand('owner-one', {
+    const command = {
       action: 'outcome',
       id: first.id,
       version: 1,
-      outcome,
+    }
+    await expect(
+      growthCommand('owner-one', {
+        ...command,
+        outcome: { ...outcome, used: null, source: ['store'] },
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    const saved = await growthCommand('owner-one', {
+      ...command,
+      outcome: { ...outcome, used: null, source: 'store' },
     })
+    expect(saved.campaign?.outcome).toMatchObject({ used: null, source: 'store' })
     const second = (await create('request_0002')).campaign!
-    expect(second.priorOutcome?.orders).toBe(3)
+    expect(second.priorOutcome).toMatchObject({ orders: 3, used: null, source: 'store' })
     const payload = mocks.generate.mock.calls.at(-1)![0]
     expect(JSON.stringify(payload)).not.toContain(outcome.notes)
-    expect(JSON.stringify(payload)).toContain('reduce_discount')
+    expect(JSON.parse(payload.input).priorOutcome).toMatchObject({
+      used: null,
+      source: 'store',
+      decisions: ['reduce_discount'],
+    })
   })
   it('fails closed before calls for inactive access, missing config, hard call/period cap, and test bypass', async () => {
     await setup()

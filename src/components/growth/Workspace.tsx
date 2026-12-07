@@ -22,12 +22,12 @@ export function Workspace({ onboarding = false }: { onboarding?: boolean }) {
     [revision, setRevision] = useState(false);
   const lock = useRef(false),
     pending = useRef<{ signature: string; key: string } | null>(null);
-  const load = useCallback(async () => {
+  const load = useCallback(async (refreshBilling = false) => {
     setError("");
     try {
       let data = await request<GrowthWorkspace>("/api/growth");
       setWorkspace(data);
-      if (data.billing.reconciliationRequired) {
+      if (refreshBilling || data.billing.reconciliationRequired) {
         await request("/api/billing/refresh", {});
         data = await request<GrowthWorkspace>("/api/growth");
         setWorkspace(data);
@@ -42,14 +42,9 @@ export function Workspace({ onboarding = false }: { onboarding?: boolean }) {
     if (session.loading) return;
     if (!session.user) return;
     const frame = requestAnimationFrame(() => {
-      void load();
-      if (
-        new URLSearchParams(window.location.search).get("billing") === "return"
-      ) {
-        request("/api/billing/refresh", {})
-          .then(() => load())
-          .catch((e) => setError(message(e)));
-      }
+      const returnedFromBilling =
+        new URLSearchParams(window.location.search).get("billing") === "return";
+      void load(returnedFromBilling);
     });
     return () => cancelAnimationFrame(frame);
   }, [session.loading, session.user, load]);
@@ -58,11 +53,11 @@ export function Workspace({ onboarding = false }: { onboarding?: boolean }) {
     lock.current = true;
     setBusy(true);
     setError("");
+    setSuccess("");
+    const generating = input.action === "create" || input.action === "revise";
     try {
       if (
-        (input.action === "create" ||
-          input.action === "revise" ||
-          input.action === "edit") &&
+        (generating || input.action === "edit") &&
         workspace?.billing.active
       ) {
         await request("/api/billing/refresh", {});
@@ -70,6 +65,7 @@ export function Workspace({ onboarding = false }: { onboarding?: boolean }) {
       const data = await request<GrowthResponse>("/api/growth", input);
       setWorkspace(data.workspace);
       if (data.campaign) setSelected(data.campaign.id);
+      if (generating && data.campaign?.status !== "draft") return;
       setSuccess(
         input.action === "profile"
           ? "Business profile saved."
@@ -118,6 +114,7 @@ export function Workspace({ onboarding = false }: { onboarding?: boolean }) {
       await command({ ...base, idempotencyKey: pending.current.key });
     } catch (e) {
       await load();
+      setError(message(e));
       throw e;
     }
     pending.current = null;
@@ -139,6 +136,9 @@ export function Workspace({ onboarding = false }: { onboarding?: boolean }) {
   const campaign =
     workspace?.campaigns.find((c) => c.id === selected) ||
     workspace?.campaigns.at(-1);
+  const generationInProgress = workspace?.campaigns.some(
+    (entry) => entry.status === "running",
+  );
   if (session.loading || (session.user && loading))
     return (
       <div className="page" role="status">
@@ -338,6 +338,7 @@ export function Workspace({ onboarding = false }: { onboarding?: boolean }) {
                     initial={revision ? campaign?.brief : undefined}
                     busy={busy}
                     disabled={
+                      generationInProgress ||
                       !workspace.billing.active ||
                       !workspace.runtime.available ||
                       workspace.quota.designsUsed >=
@@ -410,6 +411,12 @@ export function Workspace({ onboarding = false }: { onboarding?: boolean }) {
                           key={`${campaign.id}-${campaign.version}-${campaign.status}`}
                           campaign={campaign}
                           currentProfileVersion={workspace.profile.version}
+                          canEditInPaidPeriod={
+                            workspace.billing.active &&
+                            workspace.billing.periodStart ===
+                              campaign.periodStart &&
+                            workspace.billing.periodEnd === campaign.periodEnd
+                          }
                           busy={busy}
                           command={command}
                         />
@@ -419,6 +426,7 @@ export function Workspace({ onboarding = false }: { onboarding?: boolean }) {
                               className="button secondary"
                               disabled={
                                 busy ||
+                                generationInProgress ||
                                 !workspace.billing.active ||
                                 !workspace.runtime.available
                               }
